@@ -1,24 +1,35 @@
-import express from 'express'; 
+import express from 'express';
 import cors from 'cors';
+import { toNodeHandler } from 'better-auth/node';
 
-//express application 
-const app = express()
+import { auth } from './config/auth.js';
+import routes from './routes.js';
+import { notFound } from './middlewares/notFound.js';
+import { errorHandler } from './middlewares/errorHandler.js';
 
-//middleware (frontend to backend request controller)
-app.use(cors({
-    origin: ['http://localhost:3000'],
-    credentials: true
-}))
+export const app = express();
 
-//JSON request body read
+// CORS
+app.use(
+    cors({
+        origin: ['http://localhost:3000'],
+        credentials: true,
+    }),
+);
+
+// Better Auth — express.json() 
+app.all('/api/auth/*splat', toNodeHandler(auth));
+
+// JSON body parser
 app.use(express.json());
 
-//get api endpoint create for just checking
-app.get('/api/health', (_req, res) => {
-    res.status(200).json({
-        success: true,
-        message: 'PixelMart API is running'
-    })
-})
+// API routes
+app.use('/api', routes);
+
+// Not found
+app.use(notFound);
+
+// Centralized error handler 
+app.use(errorHandler);
 
 export default app;
