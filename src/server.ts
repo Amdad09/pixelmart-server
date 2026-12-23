@@ -1,5 +1,5 @@
 import app from './app.js';
-import { connectDB } from './config/db.js';
+import { closeDB, connectDB } from './config/db.js';
 import { env } from './config/env.js';
 
 const startServer = async (): Promise<void> => {
@@ -8,13 +8,26 @@ const startServer = async (): Promise<void> => {
         await connectDB();
 
         //server port
-        app.listen(env.PORT, () => {
+        const server = app.listen(env.PORT, () => {
             console.log(`PixelMart server running on port ${env.PORT}`);
         });
+
+        const shutdown = (signal: string) => {
+            console.log(`${signal} received, shutting down...`);
+            server.close(async () => {
+                await closeDB();
+                process.exit(0);
+            });
+        };
+
+        process.on('SIGINT', () => shutdown('SIGINT')); 
+        process.on('SIGTERM', () => shutdown('SIGTERM'));
+        
     } catch (error) {
         console.error('Failed to start server:', error);
         process.exit(1);
     }
+
 };
 
 //server start

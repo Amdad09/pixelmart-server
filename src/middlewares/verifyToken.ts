@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import { auth } from '../config/auth.js';
 import { USER_ROLES, type UserRole } from '../constants/roles.js';
-import { ApiError } from '../utils/apiError.js';
+import { ApiError } from '../utils/ApiError.js';
 
 export const verifyToken: RequestHandler = async (req, _res, next) => {
     try {
