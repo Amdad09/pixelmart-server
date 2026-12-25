@@ -6,6 +6,7 @@ import { auth } from './config/auth.js';
 import routes from './routes.js';
 import { notFound } from './middlewares/notFound.js';
 import { errorHandler } from './middlewares/errorHandler.js';
+import { handleStripeWebhook } from './modules/payments/payment.controller.js';
 
 export const app = express();
 
@@ -19,6 +20,11 @@ app.use(
 
 // Better Auth — express.json() 
 app.all('/api/auth/*splat', toNodeHandler(auth));
+app.post(
+    '/api/payments/webhook',
+    express.raw({ type: 'application/json' }),
+    handleStripeWebhook,
+);
 
 // JSON body parser
 app.use(express.json());

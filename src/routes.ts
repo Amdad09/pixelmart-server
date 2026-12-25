@@ -2,7 +2,10 @@ import { Router } from 'express';
 import categoryRoutes from './modules/categories/category.route.js';
 import sellerApplicationRoutes from './modules/seller-applications/seller-application.route.js';
 import productRoutes from './modules/products/product.route.js';
-
+import cartRoutes from './modules/cart/cart.route.js';
+import userRoutes from './modules/users/user.route.js';
+import productAdminRoutes from './modules/product-admin/product-admin.route.js';
+import orderRoutes from './modules/orders/order.route.js';
 const router = Router();
 
 // Health check
@@ -13,8 +16,11 @@ router.get('/health', (_req, res) => {
     });
 });
 
+router.use('/users', userRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/seller-applications', sellerApplicationRoutes);
+router.use('/products/admin', productAdminRoutes);
 router.use('/products', productRoutes);
-
+router.use('/cart', cartRoutes);
+router.use('/orders', orderRoutes);
 export default router;

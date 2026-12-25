@@ -21,6 +21,51 @@ export const getMyProducts: RequestHandler = async (req, res, next) => {
     }
 };
 
+
+export const getPublicProducts: RequestHandler = async (req, res, next) => {
+    try {
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(48, Math.max(1, Number(req.query.limit) || 12));
+
+        const search =
+            typeof req.query.search === 'string'
+                ? req.query.search.trim().slice(0, 100)
+                : undefined;
+
+        const categoryId =
+            typeof req.query.categoryId === 'string'
+                ? req.query.categoryId
+                : undefined;
+
+        const allowedSorts = ['latest', 'price-low', 'price-high'] as const;
+
+        const requestedSort = req.query.sort;
+        const sort =
+            typeof requestedSort === 'string' &&
+            allowedSorts.includes(
+                requestedSort as (typeof allowedSorts)[number],
+            )
+                ? (requestedSort as (typeof allowedSorts)[number])
+                : 'latest';
+
+        const result = await service.getPublicProducts({
+            page,
+            limit,
+            search,
+            categoryId,
+            sort,
+        });
+
+        res.status(200).json({
+            success: true,
+            message: 'Products retrieved successfully',
+            data: result,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const getProductById: RequestHandler = async (req, res, next) => {
     try {
         if (!req.user) {
@@ -103,6 +148,32 @@ export const uploadProductImage: RequestHandler = async (req, res, next) => {
             success: true,
             message: 'Product image uploaded successfully',
             data: image,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+
+
+export const getPublicProductBySlug: RequestHandler = async (
+    req,
+    res,
+    next,
+) => {
+    try {
+        const slug = req.params.slug;
+
+        if (typeof slug !== 'string' || !slug.trim()) {
+            throw new ApiError(400, 'Invalid product slug');
+        }
+
+        const product = await service.getPublicProductBySlug(slug);
+
+        res.status(200).json({
+            success: true,
+            message: 'Product retrieved successfully',
+            data: product,
         });
     } catch (error) {
         next(error);

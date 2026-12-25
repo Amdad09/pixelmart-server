@@ -17,6 +17,8 @@ import * as controller from './product.controller.js';
 
 const router = Router();
 
+router.get('/', controller.getPublicProducts);
+router.get('/public/:slug', controller.getPublicProductBySlug);
 router.use(verifyToken, verifyRole('seller'));
 
 router.post(

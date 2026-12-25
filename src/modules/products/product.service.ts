@@ -5,6 +5,66 @@ import { ApiError } from '../../utils/ApiError.js';
 const COLLECTION = 'products';
 const CATEGORIES = 'categories';
 
+
+interface PublicProductQuery {
+    page: number;
+    limit: number;
+    search?: string;
+    categoryId?: string;
+    sort: 'latest' | 'price-low' | 'price-high';
+}
+
+export const getPublicProducts = async (query: PublicProductQuery) => {
+    const { page, limit, search, categoryId, sort } = query;
+
+    const filter: Record<string, unknown> = {
+        status: 'approved',
+    };
+
+    if (search) {
+        const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        filter.title = {
+            $regex: safeSearch,
+            $options: 'i',
+        };
+    }
+
+    if (categoryId) {
+        filter.categoryId = categoryId;
+    }
+
+    const sortOptions = {
+        latest: { createdAt: -1 as const },
+        'price-low': { price: 1 as const },
+        'price-high': { price: -1 as const },
+    };
+
+    const collection = getDB().collection('products');
+
+    const [products, totalProducts] = await Promise.all([
+        collection
+            .find(filter)
+            .sort(sortOptions[sort])
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .toArray(),
+
+        collection.countDocuments(filter),
+    ]);
+
+    return {
+        products,
+        pagination: {
+            currentPage: page,
+            limit,
+            totalProducts,
+            totalPages: Math.ceil(totalProducts / limit),
+        },
+    };
+};
+
+
 export const getMyProducts = async (sellerId: string) => {
     const db = getDB();
 
@@ -136,4 +196,18 @@ export const updateProduct = async (
         _id: new ObjectId(id),
         sellerId,
     });
+};
+
+
+export const getPublicProductBySlug = async (slug: string) => {
+    const product = await getDB().collection('products').findOne({
+        slug,
+        status: 'approved',
+    });
+
+    if (!product) {
+        throw new ApiError(404, 'Product not found');
+    }
+
+    return product;
 };

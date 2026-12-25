@@ -1,4 +1,4 @@
-import { v2 as cloudinary } from 'cloudinary';
+import { cloudinary } from '../config/storage.js';
 import { ApiError } from './ApiError.js';
 
 interface UploadedImage {
@@ -23,6 +23,7 @@ export const uploadImage = async (
             },
             (error, result) => {
                 if (error || !result) {
+                    console.error('Cloudinary upload error:', error);
                     return reject(new ApiError(500, 'Image upload failed'));
                 }
 
