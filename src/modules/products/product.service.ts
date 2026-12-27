@@ -1,10 +1,10 @@
 import { ObjectId } from 'mongodb';
+
 import { getDB } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
 
 const COLLECTION = 'products';
 const CATEGORIES = 'categories';
-
 
 interface PublicProductQuery {
     page: number;
@@ -14,6 +14,59 @@ interface PublicProductQuery {
     sort: 'latest' | 'price-low' | 'price-high';
 }
 
+type ProductPayload = {
+    title: string;
+    shortDescription?: string;
+    description: string;
+    price: number;
+    discountPrice?: number;
+    categoryId: string;
+    imageUrl: string;
+    imagePublicId: string;
+    previewImages?: string[];
+    tags?: string[];
+    productType?: string;
+    courseDetails?: Record<string, unknown>;
+};
+
+const products = () => getDB().collection(COLLECTION);
+const categories = () => getDB().collection(CATEGORIES);
+
+const escapeRegex = (value: string) =>
+    value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const sanitizePublicProduct = (product: Record<string, any>) => {
+    const { file, ...publicProduct } = product;
+
+    return {
+        ...publicProduct,
+        ...(file
+            ? {
+                  file: {
+                      fileName: file.fileName,
+                      fileType: file.fileType,
+                      fileSize: file.fileSize,
+                  },
+              }
+            : {}),
+    };
+};
+
+const validateCategory = async (categoryId: string) => {
+    if (!ObjectId.isValid(categoryId)) {
+        throw new ApiError(400, 'Invalid category ID');
+    }
+
+    const category = await categories().findOne({
+        _id: new ObjectId(categoryId),
+        isActive: true,
+    });
+
+    if (!category) {
+        throw new ApiError(400, 'Invalid or inactive category');
+    }
+};
+
 export const getPublicProducts = async (query: PublicProductQuery) => {
     const { page, limit, search, categoryId, sort } = query;
 
@@ -22,15 +75,33 @@ export const getPublicProducts = async (query: PublicProductQuery) => {
     };
 
     if (search) {
-        const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-        filter.title = {
-            $regex: safeSearch,
-            $options: 'i',
-        };
+        filter.$or = [
+            {
+                title: {
+                    $regex: escapeRegex(search),
+                    $options: 'i',
+                },
+            },
+            {
+                shortDescription: {
+                    $regex: escapeRegex(search),
+                    $options: 'i',
+                },
+            },
+            {
+                tags: {
+                    $regex: escapeRegex(search),
+                    $options: 'i',
+                },
+            },
+        ];
     }
 
     if (categoryId) {
+        if (!ObjectId.isValid(categoryId)) {
+            throw new ApiError(400, 'Invalid category ID');
+        }
+
         filter.categoryId = categoryId;
     }
 
@@ -40,21 +111,19 @@ export const getPublicProducts = async (query: PublicProductQuery) => {
         'price-high': { price: -1 as const },
     };
 
-    const collection = getDB().collection('products');
-
-    const [products, totalProducts] = await Promise.all([
-        collection
+    const [items, totalProducts] = await Promise.all([
+        products()
             .find(filter)
             .sort(sortOptions[sort])
             .skip((page - 1) * limit)
             .limit(limit)
             .toArray(),
 
-        collection.countDocuments(filter),
+        products().countDocuments(filter),
     ]);
 
     return {
-        products,
+        products: items.map((item) => sanitizePublicProduct(item)),
         pagination: {
             currentPage: page,
             limit,
@@ -64,25 +133,16 @@ export const getPublicProducts = async (query: PublicProductQuery) => {
     };
 };
 
-
 export const getMyProducts = async (sellerId: string) => {
-    const db = getDB();
-
-    return db
-        .collection(COLLECTION)
-        .find({ sellerId })
-        .sort({ createdAt: -1 })
-        .toArray();
+    return products().find({ sellerId }).sort({ createdAt: -1 }).toArray();
 };
 
 export const getProductById = async (id: string, sellerId: string) => {
-    const db = getDB();
-
     if (!ObjectId.isValid(id)) {
         throw new ApiError(400, 'Invalid product ID');
     }
 
-    const product = await db.collection(COLLECTION).findOne({
+    const product = await products().findOne({
         _id: new ObjectId(id),
         sellerId,
     });
@@ -95,31 +155,30 @@ export const getProductById = async (id: string, sellerId: string) => {
 };
 
 export const createProduct = async (
-    payload: {
-        title: string;
-        description: string;
-        price: number;
-        categoryId: string;
-        imageUrl: string;
-        imagePublicId: string;
-    },
+    payload: ProductPayload,
     sellerId: string,
 ) => {
-    const db = getDB();
+    await validateCategory(payload.categoryId);
 
-    const category = await db.collection(CATEGORIES).findOne({
-        _id: new ObjectId(payload.categoryId),
-        isActive: true,
-    });
+    if (
+        payload.discountPrice !== undefined &&
+        payload.discountPrice >= payload.price
+    ) {
+        throw new ApiError(
+            400,
+            'Discount price must be lower than regular price',
+        );
+    }
 
-    if (!category) {
-        throw new ApiError(400, 'Invalid or inactive category');
+    if (payload.productType === 'course' && !payload.courseDetails) {
+        throw new ApiError(400, 'Course details are required');
     }
 
     const now = new Date();
 
     const product = {
         ...payload,
+        productType: payload.productType ?? 'digital-asset',
         sellerId,
         slug: `${payload.title
             .toLowerCase()
@@ -131,7 +190,7 @@ export const createProduct = async (
         updatedAt: now,
     };
 
-    const result = await db.collection(COLLECTION).insertOne(product);
+    const result = await products().insertOne(product);
 
     return {
         ...product,
@@ -144,13 +203,11 @@ export const updateProduct = async (
     sellerId: string,
     payload: Record<string, unknown>,
 ) => {
-    const db = getDB();
-
     if (!ObjectId.isValid(id)) {
         throw new ApiError(400, 'Invalid product ID');
     }
 
-    const existing = await db.collection(COLLECTION).findOne({
+    const existing = await products().findOne({
         _id: new ObjectId(id),
         sellerId,
     });
@@ -159,32 +216,87 @@ export const updateProduct = async (
         throw new ApiError(404, 'Product not found');
     }
 
-    if (payload.categoryId) {
-        if (
-            typeof payload.categoryId !== 'string' ||
-            !ObjectId.isValid(payload.categoryId)
-        ) {
-            throw new ApiError(400, 'Invalid category ID');
-        }
+    const allowedFields = [
+        'title',
+        'shortDescription',
+        'description',
+        'price',
+        'discountPrice',
+        'categoryId',
+        'imageUrl',
+        'imagePublicId',
+        'previewImages',
+        'tags',
+        'productType',
+        'courseDetails',
+    ];
 
-        const category = await db.collection(CATEGORIES).findOne({
-            _id: new ObjectId(payload.categoryId),
-            isActive: true,
-        });
+    const updateData: Record<string, unknown> = {};
 
-        if (!category) {
-            throw new ApiError(400, 'Invalid or inactive category');
+    for (const field of allowedFields) {
+        if (Object.prototype.hasOwnProperty.call(payload, field)) {
+            updateData[field] = payload[field];
         }
     }
 
-    await db.collection(COLLECTION).updateOne(
+    if (Object.keys(updateData).length === 0) {
+        throw new ApiError(400, 'No valid product fields provided');
+    }
+
+    const categoryId = updateData.categoryId;
+
+    if (typeof categoryId === 'string') {
+        await validateCategory(categoryId);
+    }
+
+    const nextPrice =
+        typeof updateData.price === 'number'
+            ? updateData.price
+            : Number(existing.price);
+
+    const nextDiscountPrice =
+        updateData.discountPrice !== undefined
+            ? Number(updateData.discountPrice)
+            : existing.discountPrice;
+
+    if (
+        nextDiscountPrice !== undefined &&
+        nextDiscountPrice !== null &&
+        nextDiscountPrice >= nextPrice
+    ) {
+        throw new ApiError(
+            400,
+            'Discount price must be lower than regular price',
+        );
+    }
+
+    const nextProductType =
+        typeof updateData.productType === 'string'
+            ? updateData.productType
+            : (existing.productType ?? 'digital-asset');
+
+    const nextCourseDetails =
+        updateData.courseDetails ?? existing.courseDetails;
+
+    if (nextProductType === 'course' && !nextCourseDetails) {
+        throw new ApiError(400, 'Course details are required');
+    }
+
+    if (nextProductType !== 'course' && updateData.courseDetails) {
+        throw new ApiError(
+            400,
+            'Course details are only allowed for course products',
+        );
+    }
+
+    await products().updateOne(
         {
             _id: new ObjectId(id),
             sellerId,
         },
         {
             $set: {
-                ...payload,
+                ...updateData,
                 status: 'pending',
                 rejectionReason: null,
                 updatedAt: new Date(),
@@ -192,15 +304,14 @@ export const updateProduct = async (
         },
     );
 
-    return db.collection(COLLECTION).findOne({
+    return products().findOne({
         _id: new ObjectId(id),
         sellerId,
     });
 };
 
-
 export const getPublicProductBySlug = async (slug: string) => {
-    const product = await getDB().collection('products').findOne({
+    const product = await products().findOne({
         slug,
         status: 'approved',
     });
@@ -209,5 +320,5 @@ export const getPublicProductBySlug = async (slug: string) => {
         throw new ApiError(404, 'Product not found');
     }
 
-    return product;
+    return sanitizePublicProduct(product);
 };
