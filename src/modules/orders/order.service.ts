@@ -1,4 +1,5 @@
 import { ObjectId } from 'mongodb';
+
 import { getDB } from '../../config/db.js';
 import { stripe } from '../../config/stripe.js';
 import { env } from '../../config/env.js';
@@ -11,8 +12,11 @@ interface CheckoutItem {
     imageUrl?: string;
     sellerId: string;
     unitPrice: number;
+    regularPrice: number;
+    discountPrice?: number;
     quantity: number;
     subtotal: number;
+    slug: string;
 }
 
 const orders = () => getDB().collection('orders');
@@ -22,13 +26,21 @@ const products = () => getDB().collection('products');
 export const createCheckout = async (buyerId: string) => {
     const cart = await carts().findOne({ userId: buyerId });
 
-    if (!cart || !cart.items?.length) {
+    if (!cart || !Array.isArray(cart.items) || cart.items.length === 0) {
         throw new ApiError(400, 'Your cart is empty');
     }
 
     const productIds = cart.items.map(
         (item: { productId: ObjectId }) => item.productId,
     );
+
+    const uniqueProductIds = new Set(
+        productIds.map((id: ObjectId) => id.toString()),
+    );
+
+    if (uniqueProductIds.size !== productIds.length) {
+        throw new ApiError(400, 'Your cart contains duplicate products');
+    }
 
     const availableProducts = await products()
         .find({
@@ -46,8 +58,8 @@ export const createCheckout = async (buyerId: string) => {
 
     const items: CheckoutItem[] = cart.items.map(
         (cartItem: { productId: ObjectId; quantity: number }) => {
-            const product = availableProducts.find((item) =>
-                item._id.equals(cartItem.productId),
+            const product = availableProducts.find(
+                (item) => item._id.toString() === cartItem.productId.toString(),
             );
 
             if (!product) {
@@ -66,21 +78,40 @@ export const createCheckout = async (buyerId: string) => {
                 throw new ApiError(400, 'Invalid product quantity');
             }
 
-            const price = Number(product.price);
+            const regularPrice = Number(product.price);
+            const discountPrice =
+                product.discountPrice === undefined ||
+                product.discountPrice === null
+                    ? undefined
+                    : Number(product.discountPrice);
 
-            if (!Number.isFinite(price) || price <= 0) {
+            if (!Number.isFinite(regularPrice) || regularPrice <= 0) {
                 throw new ApiError(400, 'Invalid product price');
             }
 
+            if (
+                discountPrice !== undefined &&
+                (!Number.isFinite(discountPrice) ||
+                    discountPrice <= 0 ||
+                    discountPrice >= regularPrice)
+            ) {
+                throw new ApiError(400, 'Invalid product discount');
+            }
+
+            const unitPrice = discountPrice ?? regularPrice;
+
             return {
                 productId: product._id,
+                slug: product.slug,
                 title: product.title,
-                description: product.description,
+                description: product.shortDescription || product.description,
                 imageUrl: product.imageUrl,
                 sellerId: product.sellerId,
-                unitPrice: price,
+                unitPrice,
+                regularPrice,
+                ...(discountPrice !== undefined ? { discountPrice } : {}),
                 quantity: cartItem.quantity,
-                subtotal: price * cartItem.quantity,
+                subtotal: unitPrice * cartItem.quantity,
             };
         },
     );
@@ -120,7 +151,7 @@ export const createCheckout = async (buyerId: string) => {
                     product_data: {
                         name: item.title,
                         description: item.description.slice(0, 500),
-                        images: item.imageUrl ? [item.imageUrl] : undefined,
+                        ...(item.imageUrl ? { images: [item.imageUrl] } : {}),
                     },
                 },
             })),
@@ -176,93 +207,168 @@ export const getMyOrderById = async (orderId: string, buyerId: string) => {
 
     return order;
 };
+export function getMyPurchases(id: string) {
+    throw new Error('Function not implemented.');
+}
 
 
-export const retryCheckout = async (orderId: string, buyerId: string) => {
-    if (!ObjectId.isValid(orderId)) {
-        throw new ApiError(400, 'Invalid order ID');
-    }
 
-    const db = getDB();
-    const ordersCollection = db.collection('orders');
-
-    const order = await ordersCollection.findOne({
-        _id: new ObjectId(orderId),
-        buyerId,
-    });
-
-    if (!order) {
-        throw new ApiError(404, 'Order not found');
-    }
-
-    if (order.paymentStatus === 'paid') {
-        throw new ApiError(400, 'This order is already paid');
-    }
-
-    if (!['pending', 'failed', 'cancelled'].includes(order.paymentStatus)) {
-        throw new ApiError(400, 'This order cannot be paid');
-    }
-
-    if (order.stripeSessionId) {
-        const existingSession = await stripe.checkout.sessions.retrieve(
-            order.stripeSessionId,
-        );
-
-        if (existingSession.status === 'open' && existingSession.url) {
-            return {
-                orderId,
-                checkoutUrl: existingSession.url,
-            };
-        }
-
-        if (existingSession.payment_status === 'paid') {
-            throw new ApiError(
-                409,
-                'Payment is processing. Please refresh purchases shortly.',
-            );
-        }
-    }
-
-    const session = await stripe.checkout.sessions.create({
-        mode: 'payment',
-        line_items: order.items.map((item: any) => ({
-            price_data: {
-                currency: order.currency,
-                product_data: {
-                    name: item.title,
-                    description: item.description || undefined,
-                    images: item.imageUrl ? [item.imageUrl] : undefined,
+export const getSellerSales = async (sellerId: string) => {
+    const [sellerOrders, earningsResult] = await Promise.all([
+        orders()
+            .aggregate([
+                {
+                    $match: {
+                        'items.sellerId': sellerId,
+                    },
                 },
-                unit_amount: Math.round(Number(item.unitPrice) * 100),
-            },
-            quantity: item.quantity,
-        })),
-        metadata: {
-            orderId,
-            buyerId,
-        },
-        success_url: `${env.CLIENT_URL}/checkout/success?session_id={CHECKOUT_SESSION_ID}`,
-        cancel_url: `${env.CLIENT_URL}/checkout/cancel?order_id=${orderId}`,
-    });
+                {
+                    $project: {
+                        buyerId: 1,
+                        status: 1,
+                        paymentStatus: 1,
+                        currency: 1,
+                        createdAt: 1,
+                        paidAt: 1,
+                        items: {
+                            $filter: {
+                                input: '$items',
+                                as: 'item',
+                                cond: {
+                                    $eq: ['$$item.sellerId', sellerId],
+                                },
+                            },
+                        },
+                    },
+                },
+                {
+                    $sort: {
+                        createdAt: -1,
+                    },
+                },
+            ])
+            .toArray(),
 
-    await ordersCollection.updateOne(
-        {
-            _id: new ObjectId(orderId),
-            buyerId,
-            paymentStatus: { $ne: 'paid' },
-        },
-        {
-            $set: {
-                stripeSessionId: session.id,
-                status: 'pending',
-                paymentStatus: 'pending',
-                updatedAt: new Date(),
-            },
-        },
-    );
+        orders()
+            .aggregate([
+                {
+                    $match: {
+                        paymentStatus: 'paid',
+                        'items.sellerId': sellerId,
+                    },
+                },
+                {
+                    $unwind: '$items',
+                },
+                {
+                    $match: {
+                        'items.sellerId': sellerId,
+                    },
+                },
+                {
+                    $group: {
+                        _id: null,
+                        totalRevenue: {
+                            $sum: '$items.subtotal',
+                        },
+                        totalItems: {
+                            $sum: '$items.quantity',
+                        },
+                        orderIds: {
+                            $addToSet: '$_id',
+                        },
+                    },
+                },
+                {
+                    $project: {
+                        _id: 0,
+                        totalRevenue: 1,
+                        totalItems: 1,
+                        totalOrders: {
+                            $size: '$orderIds',
+                        },
+                    },
+                },
+            ])
+            .toArray(),
+    ]);
 
     return {
-        orderId,
-        checkoutUrl: session.url,
+        orders: sellerOrders,
+        earnings: earningsResult[0] ?? {
+            totalRevenue: 0,
+            totalItems: 0,
+            totalOrders: 0,
+        },
+    };
+};
+
+
+import type { Document, Filter } from 'mongodb';
+
+// Admin: get all marketplace orders with filters and pagination
+export const getAllOrders = async (params: {
+    page: number;
+    limit: number;
+    search?: string;
+    status?: string;
+    paymentStatus?: string;
+}) => {
+    const { page, limit, search, status, paymentStatus } = params;
+
+    const filter: Filter<Document> = {};
+
+    if (status) {
+        filter.status = status;
+    }
+
+    if (paymentStatus) {
+        filter.paymentStatus = paymentStatus;
+    }
+
+    if (search?.trim()) {
+        const value = search.trim();
+        const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        const searchConditions: Filter<Document>[] = [
+            { buyerId: value },
+            {
+                'items.title': {
+                    $regex: escaped,
+                    $options: 'i',
+                },
+            },
+        ];
+
+        if (ObjectId.isValid(value)) {
+            searchConditions.push({
+                _id: new ObjectId(value),
+            });
+        }
+
+        filter.$or = searchConditions;
+    }
+
+    const skip = (page - 1) * limit;
+
+    const [allOrders, total] = await Promise.all([
+        orders()
+            .find(filter)
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limit)
+            .toArray(),
+
+        orders().countDocuments(filter),
+    ]);
+
+    return {
+        orders: allOrders,
+        pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.ceil(total / limit),
+        },
     };
 };
