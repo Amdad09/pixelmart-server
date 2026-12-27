@@ -1,4 +1,5 @@
 import type { RequestHandler } from 'express';
+
 import { sendResponse } from '../../utils/sendResponse.js';
 import * as orderService from './order.service.js';
 
@@ -29,6 +30,19 @@ export const getMyOrders: RequestHandler = async (req, res, next) => {
     }
 };
 
+export const getMyPurchases: RequestHandler = async (req, res, next) => {
+    try {
+        const result = await orderService.getMyPurchases(req.user!.id);
+
+        sendResponse(res, {
+            message: 'Purchases retrieved successfully',
+            data: result,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
 export const getMyOrder: RequestHandler = async (req, res, next) => {
     try {
         const result = await orderService.getMyOrderById(
@@ -45,15 +59,36 @@ export const getMyOrder: RequestHandler = async (req, res, next) => {
     }
 };
 
-export const retryCheckout: RequestHandler = async (req, res, next) => {
+
+
+export const getSellerSales: RequestHandler = async (req, res, next) => {
     try {
-        const result = await orderService.retryCheckout(
-            String(req.params.id),
-            req.user!.id,
-        );
+        const result = await orderService.getSellerSales(req.user!.id);
 
         sendResponse(res, {
-            message: 'Checkout session created',
+            message: 'Seller sales retrieved successfully',
+            data: result,
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+export const getAllOrders: RequestHandler = async (req, res, next) => {
+    try {
+        const page = Math.max(1, Number(req.query.page) || 1);
+        const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 10));
+
+        const result = await orderService.getAllOrders({
+            page,
+            limit,
+            search: String(req.query.search ?? ''),
+            status: String(req.query.status ?? ''),
+            paymentStatus: String(req.query.paymentStatus ?? ''),
+        });
+
+        sendResponse(res, {
+            message: 'All orders retrieved successfully',
             data: result,
         });
     } catch (error) {
