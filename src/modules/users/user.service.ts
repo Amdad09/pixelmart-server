@@ -1,8 +1,22 @@
+import { ObjectId } from 'mongodb';
 import { getDB } from '../../config/db.js';
 import { ApiError } from '../../utils/ApiError.js';
-import type { UserQuery } from './user.validation.js';
+import type {
+    UserQuery,
+    UpdateMyProfile,
+    UpdateSellerProfile,
+} from './user.validation.js';
 
 const users = () => getDB().collection('user');
+const sellerProfiles = () => getDB().collection('seller_profiles');
+
+const toUserObjectId = (userId: string): ObjectId => {
+    if (!/^[a-f\d]{24}$/i.test(userId)) {
+        throw new ApiError(400, 'Invalid user ID');
+    }
+
+    return new ObjectId(userId);
+};
 
 export const getAllUsers = async (query: UserQuery) => {
     const { search, role, status, page, limit } = query;
@@ -12,9 +26,7 @@ export const getAllUsers = async (query: UserQuery) => {
     if (role) filter.role = role;
 
     if (status === 'blocked') filter.isBlocked = true;
-    if (status === 'active') {
-        filter.isBlocked = { $ne: true };
-    }
+    if (status === 'active') filter.isBlocked = { $ne: true };
 
     if (search) {
         filter.$or = [
@@ -43,8 +55,17 @@ export const getAllUsers = async (query: UserQuery) => {
         users().countDocuments(filter),
     ]);
 
+    const formattedData = data.map((user) => {
+        const { _id, ...rest } = user;
+
+        return {
+            ...rest,
+            id: _id.toString(),
+        };
+    });
+
     return {
-        data,
+        data: formattedData,
         pagination: {
             page,
             limit,
@@ -63,7 +84,9 @@ export const updateUserBlockStatus = async (
         throw new ApiError(400, 'You cannot block your own account');
     }
 
-    const targetUser = await users().findOne({ id: userId });
+    const objectId = toUserObjectId(userId);
+
+    const targetUser = await users().findOne({ _id: objectId });
 
     if (!targetUser) {
         throw new ApiError(404, 'User not found');
@@ -81,7 +104,7 @@ export const updateUserBlockStatus = async (
     }
 
     const result = await users().updateOne(
-        { id: userId, role: { $ne: 'admin' } },
+        { _id: objectId, role: { $ne: 'admin' } },
         {
             $set: {
                 isBlocked,
@@ -94,8 +117,103 @@ export const updateUserBlockStatus = async (
         throw new ApiError(409, 'User status could not be updated');
     }
 
+    return { id: userId, isBlocked };
+};
+
+// Common profile for buyer, seller and admin
+export const getMyProfile = async (userId: string) => {
+    const user = await users().findOne(
+        { _id: toUserObjectId(userId) },
+        {
+            projection: {
+                name: 1,
+                email: 1,
+                image: 1,
+                phone: 1,
+                bio: 1,
+                role: 1,
+                createdAt: 1,
+            },
+        },
+    );
+
+    if (!user) {
+        throw new ApiError(404, 'User not found');
+    }
+
+    const { _id, ...profile } = user;
+
     return {
-        id: userId,
-        isBlocked,
+        ...profile,
+        id: _id.toString(),
     };
+};
+
+export const updateMyProfile = async (
+    userId: string,
+    payload: UpdateMyProfile,
+) => {
+    const result = await users().updateOne(
+        { _id: toUserObjectId(userId) },
+        {
+            $set: {
+                ...payload,
+                updatedAt: new Date(),
+            },
+        },
+    );
+
+    if (!result.matchedCount) {
+        throw new ApiError(404, 'User not found');
+    }
+
+    return getMyProfile(userId);
+};
+
+// Seller-only store profile
+export const getSellerProfile = async (userId: string) => {
+    const profile = await sellerProfiles().findOne(
+        { userId },
+        { projection: { _id: 0 } },
+    );
+
+    return (
+        profile ?? {
+            userId,
+            storeName: '',
+            storeDescription: '',
+            storeLogo: '',
+        }
+    );
+};
+
+export const updateSellerProfile = async (
+    userId: string,
+    payload: UpdateSellerProfile,
+) => {
+    const user = await users().findOne(
+        { _id: toUserObjectId(userId) },
+        { projection: { role: 1 } },
+    );
+
+    if (!user || user.role !== 'seller') {
+        throw new ApiError(403, 'Seller access required');
+    }
+
+    await sellerProfiles().updateOne(
+        { userId },
+        {
+            $set: {
+                ...payload,
+                updatedAt: new Date(),
+            },
+            $setOnInsert: {
+                userId,
+                createdAt: new Date(),
+            },
+        },
+        { upsert: true },
+    );
+
+    return getSellerProfile(userId);
 };
