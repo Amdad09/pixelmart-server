@@ -16,6 +16,7 @@
     "type": "module",
     "dependencies": {
         "@better-auth/mongo-adapter": "^1.7.31",
+        "@google/genai": "^3.12.0",
         "@hookform/resolvers": "^7.0.24",
         "better-auth": "^1.7.31",
         "cloudinary": "^2.12.0",

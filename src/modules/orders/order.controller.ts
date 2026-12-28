@@ -5,7 +5,15 @@ import * as orderService from './order.service.js';
 
 export const createCheckout: RequestHandler = async (req, res, next) => {
     try {
-        const result = await orderService.createCheckout(req.user!.id);
+        const productId =
+            typeof req.body?.productId === 'string'
+                ? req.body.productId
+                : undefined;
+
+        const result = await orderService.createCheckout(
+            req.user!.id,
+            productId,
+        );
 
         sendResponse(res, {
             statusCode: 201,

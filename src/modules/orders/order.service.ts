@@ -23,20 +23,46 @@ const orders = () => getDB().collection('orders');
 const carts = () => getDB().collection('carts');
 const products = () => getDB().collection('products');
 
-export const createCheckout = async (buyerId: string) => {
-    const cart = await carts().findOne({ userId: buyerId });
+export const createCheckout = async (
+    buyerId: string,
+    selectedProductId?: string,
+) => {
+    let checkoutItems: {
+        productId: ObjectId;
+        quantity: number;
+    }[];
 
-    if (!cart || !Array.isArray(cart.items) || cart.items.length === 0) {
-        throw new ApiError(400, 'Your cart is empty');
+    // Buy Now: only the selected product.
+    if (selectedProductId !== undefined) {
+        if (!ObjectId.isValid(selectedProductId)) {
+            throw new ApiError(400, 'Invalid product ID');
+        }
+
+        checkoutItems = [
+            {
+                productId: new ObjectId(selectedProductId),
+                quantity: 1,
+            },
+        ];
+    } else {
+        // Cart checkout: all products in the cart.
+        const cart = await carts().findOne({ userId: buyerId });
+
+        if (!cart || !Array.isArray(cart.items) || cart.items.length === 0) {
+            throw new ApiError(400, 'Your cart is empty');
+        }
+
+        checkoutItems = cart.items.map(
+            (item: { productId: ObjectId; quantity: number }) => ({
+                productId: item.productId,
+                quantity: item.quantity,
+            }),
+        );
     }
 
-    const productIds = cart.items.map(
-        (item: { productId: ObjectId }) => item.productId,
-    );
+    const productIds = checkoutItems.map((item) => item.productId);
 
-    const uniqueProductIds = new Set(
-        productIds.map((id: ObjectId) => id.toString()),
-    );
+    const uniqueProductIds = new Set(productIds.map((id) => id.toString()));
 
     if (uniqueProductIds.size !== productIds.length) {
         throw new ApiError(400, 'Your cart contains duplicate products');
@@ -49,72 +75,71 @@ export const createCheckout = async (buyerId: string) => {
         })
         .toArray();
 
-    if (availableProducts.length !== cart.items.length) {
+    if (availableProducts.length !== checkoutItems.length) {
         throw new ApiError(
             400,
             'Some products are unavailable. Please update your cart.',
         );
     }
 
-    const items: CheckoutItem[] = cart.items.map(
-        (cartItem: { productId: ObjectId; quantity: number }) => {
-            const product = availableProducts.find(
-                (item) => item._id.toString() === cartItem.productId.toString(),
-            );
+    const items: CheckoutItem[] = checkoutItems.map((checkoutItem) => {
+        const product = availableProducts.find(
+            (item) => item._id.toString() === checkoutItem.productId.toString(),
+        );
 
-            if (!product) {
-                throw new ApiError(400, 'Product unavailable');
-            }
+        if (!product) {
+            throw new ApiError(400, 'Product unavailable');
+        }
 
-            if (product.sellerId === buyerId) {
-                throw new ApiError(400, 'You cannot purchase your own product');
-            }
+        if (product.sellerId === buyerId) {
+            throw new ApiError(400, 'You cannot purchase your own product');
+        }
 
-            if (
-                !Number.isInteger(cartItem.quantity) ||
-                cartItem.quantity < 1 ||
-                cartItem.quantity > 10
-            ) {
-                throw new ApiError(400, 'Invalid product quantity');
-            }
+        if (
+            !Number.isInteger(checkoutItem.quantity) ||
+            checkoutItem.quantity < 1 ||
+            checkoutItem.quantity > 10
+        ) {
+            throw new ApiError(400, 'Invalid product quantity');
+        }
 
-            const regularPrice = Number(product.price);
-            const discountPrice =
-                product.discountPrice === undefined ||
-                product.discountPrice === null
-                    ? undefined
-                    : Number(product.discountPrice);
+        const regularPrice = Number(product.price);
 
-            if (!Number.isFinite(regularPrice) || regularPrice <= 0) {
-                throw new ApiError(400, 'Invalid product price');
-            }
+        const discountPrice =
+            product.discountPrice === undefined ||
+            product.discountPrice === null
+                ? undefined
+                : Number(product.discountPrice);
 
-            if (
-                discountPrice !== undefined &&
-                (!Number.isFinite(discountPrice) ||
-                    discountPrice <= 0 ||
-                    discountPrice >= regularPrice)
-            ) {
-                throw new ApiError(400, 'Invalid product discount');
-            }
+        if (!Number.isFinite(regularPrice) || regularPrice <= 0) {
+            throw new ApiError(400, 'Invalid product price');
+        }
 
-            const unitPrice = discountPrice ?? regularPrice;
+        if (
+            discountPrice !== undefined &&
+            (!Number.isFinite(discountPrice) ||
+                discountPrice <= 0 ||
+                discountPrice >= regularPrice)
+        ) {
+            throw new ApiError(400, 'Invalid product discount');
+        }
 
-            return {
-                productId: product._id,
-                slug: product.slug,
-                title: product.title,
-                description: product.shortDescription || product.description,
-                imageUrl: product.imageUrl,
-                sellerId: product.sellerId,
-                unitPrice,
-                regularPrice,
-                ...(discountPrice !== undefined ? { discountPrice } : {}),
-                quantity: cartItem.quantity,
-                subtotal: unitPrice * cartItem.quantity,
-            };
-        },
-    );
+        const unitPrice = discountPrice ?? regularPrice;
+
+        return {
+            productId: product._id,
+            slug: product.slug,
+            title: product.title,
+            description: product.shortDescription || product.description,
+            imageUrl: product.imageUrl,
+            sellerId: product.sellerId,
+            unitPrice,
+            regularPrice,
+            ...(discountPrice !== undefined ? { discountPrice } : {}),
+            quantity: checkoutItem.quantity,
+            subtotal: unitPrice * checkoutItem.quantity,
+        };
+    });
 
     const totalAmount = items.reduce((total, item) => total + item.subtotal, 0);
 
@@ -207,11 +232,10 @@ export const getMyOrderById = async (orderId: string, buyerId: string) => {
 
     return order;
 };
+
 export function getMyPurchases(id: string) {
     throw new Error('Function not implemented.');
 }
-
-
 
 export const getSellerSales = async (sellerId: string) => {
     const [sellerOrders, earningsResult] = await Promise.all([

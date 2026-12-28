@@ -8,6 +8,7 @@ import userRoutes from './modules/users/user.route.js';
 import productAdminRoutes from './modules/product-admin/product-admin.route.js';
 import orderRoutes from './modules/orders/order.route.js';
 import reviewRoutes from './modules/reviews/review.route.js';
+import aiRoutes from './modules/ai/ai.route.js';
 
 const router = Router();
 
@@ -27,5 +28,6 @@ router.use('/products', productRoutes);
 router.use('/cart', cartRoutes);
 router.use('/orders', orderRoutes);
 router.use('/reviews', reviewRoutes);
+router.use('/ai', aiRoutes);
 
 export default router;

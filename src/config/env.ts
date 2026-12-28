@@ -1,5 +1,6 @@
-import 'dotenv/config'
-import { z } from "zod";
+import 'dotenv/config';
+
+import { z } from 'zod';
 
 const envSchema = z.object({
     PORT: z.coerce.number().default(5000),
@@ -14,14 +15,21 @@ const envSchema = z.object({
     STRIPE_WEBHOOK_SECRET: z.string().min(1),
     STRIPE_CURRENCY: z.string().default('bdt'),
     CLIENT_URL: z.url(),
+
+    GEMINI_API_KEY: z.string().min(1),
+    GEMINI_MODEL: z.string().default('gpt-6.3-astra'),
 });
 
 const result = envSchema.safeParse(process.env);
+
 if (!result.success) {
     console.error('Invalid environment variables:');
-    result.error.issues.forEach(issue => {
-        console.error(`-${issue.path.join('.')}: ${issue.message}`)
-    })
+
+    result.error.issues.forEach((issue) => {
+        console.error(`- ${issue.path.join('.')}: ${issue.message}`);
+    });
+
     process.exit(1);
 }
+
 export const env = result.data;
