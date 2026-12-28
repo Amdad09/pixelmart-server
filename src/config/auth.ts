@@ -1,12 +1,13 @@
 import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { betterAuth } from 'better-auth';
+
 import { client } from './db.js';
 import { env } from './env.js';
 
 const db = client.db(env.DB_NAME);
 
 export const auth = betterAuth({
-    trustedOrigins: ['http://localhost:3000'],
+    trustedOrigins: ['http://localhost:3000', env.CLIENT_URL],
 
     database: mongodbAdapter(db, {
         client,
@@ -18,6 +19,13 @@ export const auth = betterAuth({
     emailAndPassword: {
         enabled: true,
         minPasswordLength: 6,
+    },
+
+    socialProviders: {
+        google: {
+            clientId: env.GOOGLE_CLIENT_ID,
+            clientSecret: env.GOOGLE_CLIENT_SECRET,
+        },
     },
 
     user: {

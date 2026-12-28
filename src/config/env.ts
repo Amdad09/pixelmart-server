@@ -16,6 +16,9 @@ const envSchema = z.object({
     STRIPE_CURRENCY: z.string().default('bdt'),
     CLIENT_URL: z.url(),
 
+    GOOGLE_CLIENT_SECRET: z.string(),
+    GOOGLE_CLIENT_ID: z.string(),
+    
     GEMINI_API_KEY: z.string().min(1),
     GEMINI_MODEL: z.string().default('gpt-6.3-astra'),
 });
